@@ -81,6 +81,7 @@
 - [](statistics/visualization.ipynb)
 - [](statistics/price_index.ipynb)
 - [](statistics/variance_stabilizing.ipynb)
+- [](statistics/influence_function.ipynb)
 :::
 
 :::{grid-item-card}
