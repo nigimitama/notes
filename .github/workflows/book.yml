@@ -1,22 +1,23 @@
-# 参考: https://jupyterbook.org/en/stable/publish/gh-pages.html#automatically-host-your-book-with-github-actions
+# 参考: https://docs.github.com/ja/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages
 name: deploy-book
 
 on:
   push:
     branches:
       - master
-      - develop
+  workflow_dispatch:
 
-# 同じブランチへの連続pushで複数のワークフロー実行が同時に走ると、
-# gh-pages への push が非fast-forwardで衝突して失敗するため、
-# 実行中の古いジョブはキャンセルして最新のpushのみをデプロイする
+# GitHub Pages へのデプロイは同時に1つだけ実行する。
+# 公式の推奨どおり、実行中のデプロイはキャンセルせずに完了を待つ（待機中の古い実行は新しい実行に置き換わる）
 concurrency:
-  group: deploy-book-${{ github.ref }}
-  cancel-in-progress: true
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   remove-old-artifacts:
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
     steps:
       - name: Remove old artifacts
         uses: c-hive/gha-remove-artifacts@v1
@@ -24,48 +25,81 @@ jobs:
           age: "1 months"
           skip-recent: 2
 
-  deploy-book:
-    needs: remove-old-artifacts
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
-      - name: Cleanup unused files
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf "/usr/local/share/boost"
-
-      - name: Setup graphviz
-        uses: ts-graphviz/setup-graphviz@v2
-
       - name: Checkout
         uses: actions/checkout@v5
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: |
-          # jupyter-copilot の wheel は重複エントリを含み新しい uv で展開に失敗するため、CI では入れない
-          uv sync --no-install-package jupyter-copilot
+          # ビルドはノートブックを実行しないので jupyter-book と gen_index.py 用の pyyaml だけ入れる。
+          # バージョンは uv.lock に合わせる
+          uv venv
+          uv export --frozen --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/constraints.txt"
+          uv pip install -c "$RUNNER_TEMP/constraints.txt" jupyter-book pyyaml
+
+      # mystmd が doi.org から取得した引用情報 (book/_build/cache) と、ダウンロードした外部画像
+      # (book/_build/remote-images。src/myst_remote_images.py を参照) を実行間で再利用する
+      - name: Cache MyST build files
+        uses: actions/cache@v6
+        with:
+          path: |
+            book/_build/cache
+            book/_build/remote-images
+          key: mystmd-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            mystmd-${{ runner.os }}-
 
       - name: Build the book
         env:
           # GitHub Pages のサブパス (https://nigimitama.github.io/notes/) 配信用
           BASE_URL: /notes
-          # uv run の自動 sync で jupyter-copilot を再インストールしないようにする
+          # uv run の自動 sync で全依存をインストールしないようにする
           UV_NO_SYNC: "1"
         run: |
+          # キャッシュ対象のディレクトリが無いと保存時に警告が出るため作っておく
+          mkdir -p book/_build/cache
+          uv run python src/myst_remote_images.py restore
           # create index.md
           uv run python src/gen_index.py
           # build jupyter book (v2 / MyST)
-          cd book && uv run jupyter-book build --html
+          (cd book && uv run jupyter-book build --html)
+          uv run python src/myst_remote_images.py save
 
       - name: Move 404.html
         run: mv 404.html ./book/_build/html/
 
-      - name: Push the book's HTML to github-pages
-        uses: peaceiris/actions-gh-pages@v4
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./book/_build/html
+          path: ./book/_build/html
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
