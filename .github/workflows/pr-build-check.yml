@@ -31,13 +31,12 @@ jobs:
           uv export --frozen --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/constraints.txt"
           uv pip install -c "$RUNNER_TEMP/constraints.txt" jupyter-book pyyaml
 
-      # mystmd のキャッシュ（doi.org から取得した引用情報、テーマのテンプレート）を実行間で再利用する
+      # mystmd が doi.org から取得した引用情報 (book/_build/cache) を実行間で再利用する。
+      # references.bib にない DOI リンクを追加したときに、毎回 doi.org に問い合わせないようにするため
       - name: Cache MyST build files
         uses: actions/cache@v6
         with:
-          path: |
-            book/_build/cache
-            book/_build/templates
+          path: book/_build/cache
           key: mystmd-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             mystmd-${{ runner.os }}-
@@ -47,10 +46,7 @@ jobs:
           BASE_URL: /notes
           UV_NO_SYNC: "1"
         run: |
+          # キャッシュ対象のディレクトリが無いと保存時に警告が出るため作っておく
+          mkdir -p book/_build/cache
           uv run python src/gen_index.py
           cd book && uv run jupyter-book build --html
-
-      - name: Show disk usage
-        run: |
-          df -h /
-          du -sh .venv book/_build "$(uv cache dir)"
