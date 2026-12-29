@@ -49,12 +49,14 @@ jobs:
           uv export --frozen --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/constraints.txt"
           uv pip install -c "$RUNNER_TEMP/constraints.txt" jupyter-book pyyaml
 
-      # mystmd が doi.org から取得した引用情報 (book/_build/cache) を実行間で再利用する。
-      # references.bib にない DOI リンクを追加したときに、毎回 doi.org に問い合わせないようにするため
+      # mystmd が doi.org から取得した引用情報 (book/_build/cache) と、ダウンロードした外部画像
+      # (book/_build/remote-images。src/myst_remote_images.py を参照) を実行間で再利用する
       - name: Cache MyST build files
         uses: actions/cache@v6
         with:
-          path: book/_build/cache
+          path: |
+            book/_build/cache
+            book/_build/remote-images
           key: mystmd-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             mystmd-${{ runner.os }}-
@@ -68,10 +70,12 @@ jobs:
         run: |
           # キャッシュ対象のディレクトリが無いと保存時に警告が出るため作っておく
           mkdir -p book/_build/cache
+          uv run python src/myst_remote_images.py restore
           # create index.md
           uv run python src/gen_index.py
           # build jupyter book (v2 / MyST)
-          cd book && uv run jupyter-book build --html
+          (cd book && uv run jupyter-book build --html)
+          uv run python src/myst_remote_images.py save
 
       - name: Move 404.html
         run: mv 404.html ./book/_build/html/
