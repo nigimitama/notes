@@ -9,29 +9,48 @@ on:
 jobs:
   build-book:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
-      - name: Cleanup unused files
-        run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf "/usr/local/share/boost"
-
-      - name: Setup graphviz
-        uses: ts-graphviz/setup-graphviz@v2
-
       - name: Checkout
         uses: actions/checkout@v5
 
       - name: Install uv
         uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
-        run: uv sync
+        run: |
+          # ビルドはノートブックを実行しないので jupyter-book と gen_index.py 用の pyyaml だけ入れる。
+          # バージョンは uv.lock に合わせる
+          uv venv
+          uv export --frozen --no-hashes --no-emit-project --no-header > "$RUNNER_TEMP/constraints.txt"
+          uv pip install -c "$RUNNER_TEMP/constraints.txt" jupyter-book pyyaml
+
+      # mystmd のキャッシュ（doi.org から取得した引用情報、テーマのテンプレート）を実行間で再利用する
+      - name: Cache MyST build files
+        uses: actions/cache@v6
+        with:
+          path: |
+            book/_build/cache
+            book/_build/templates
+          key: mystmd-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            mystmd-${{ runner.os }}-
 
       - name: Build the book
         env:
           BASE_URL: /notes
+          UV_NO_SYNC: "1"
         run: |
           uv run python src/gen_index.py
           cd book && uv run jupyter-book build --html
+
+      - name: Show disk usage
+        run: |
+          df -h /
+          du -sh .venv book/_build "$(uv cache dir)"
