@@ -250,6 +250,7 @@
 - [](software_engineering/practitionars_approach.ipynb)
 - [](software_engineering/software_process.ipynb)
 - [](software_engineering/oss.ipynb)
+- [](software_engineering/requirements_engineering/index.ipynb)
 - [](software_engineering/x_driven_development/index.ipynb)
 - [](software_engineering/design/index.ipynb)
 - [](software_engineering/software_architecture/index.ipynb)
